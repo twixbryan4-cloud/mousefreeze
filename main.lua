@@ -1,4 +1,4 @@
--- Huss Valley Panel 0.6.40
+-- Huss Valley Panel 0.6.41
 -- Interface inspirada no video de referencia. Nenhuma categoria/catalogo de facas.
 -- Sem bibliotecas externas. Recursos especificos do jogo usam adaptadores explicitos.
 local Players = game:GetService("Players")
@@ -75,7 +75,7 @@ local connections, watchers, actions, pages, navs = {}, {}, {}, {}, {}
 local optionLabels,uiDirty={},false
 local state = {alive=true, booting=true, visible=true, page="Combat", up=false, down=false, pending={}, frames=0, time=0}
 local adapters = env.HussValleyAdapters or {}
-local API = {Version="0.6.40", Config=cfg, Adapters=adapters,NativeStatusLabels={}}
+local API = {Version="0.6.41", Config=cfg, Adapters=adapters,NativeStatusLabels={}}
 env.HussValleyPanel = API
 local function listen(signal, fn)
     local c=signal:Connect(fn); connections[#connections+1]=c; return c
@@ -2386,17 +2386,20 @@ do
             local removed,link=pcall(function() return root.DescendantRemoving:Connect(removeModal) end)
             if removed then M.modalConnections[#M.modalConnections+1]=link end
         end
-        add(player)
+        add(player:FindFirstChildOfClass("PlayerGui") or player)
         local ok,core=pcall(game.GetService,game,"CoreGui");if ok then add(core) end
         if type(gethui)=="function" then local got,root=pcall(gethui);if got then add(root) end end
-        task.spawn(function()
+        -- The initial UI scan can wait until after the key callback and camera pass.
+        task.defer(function()
             for _,root in ipairs(roots) do
                 if not eligible() then return end
                 local got,objects=pcall(root.GetDescendants,root)
                 if got then for i,object in ipairs(objects) do
-                    if not eligible() then return end
-                    watchModal(object)
-                    if i%300==0 then task.wait() end
+                    if object:IsA("GuiButton") then watchModal(object) end
+                    if i%300==0 then
+                        task.wait()
+                        if not eligible() then return end
+                    end
                 end end
             end
         end)
@@ -3088,7 +3091,19 @@ do
             M.shift=not M.shift;M.freeRequested=not M.shift;M.freeFromKey=M.freeRequested;M.capturePulse=M.shift or nil
             if M.shift then
                 M.lastVCapture={startMoves=M.stats.nonzero,startTurns=M.stats.customLookFrames or 0}
-                if M.cursorMode=="Alternativo" then M.StartAlternateView(workspace.CurrentCamera) end
+                if M.cursorMode=="Alternativo" then
+                    M.StartAlternateView(workspace.CurrentCamera)
+                else
+                    local ok,down=pcall(Input.IsKeyDown,Input,input.KeyCode)
+                    M.keySeenDown=ok and down==true
+                    if not (M.recoverUntil and now<M.recoverUntil) and
+                        not (M.failures and (M.failures>=3 or M.retryAt and now<M.retryAt)) and
+                        M.CameraAllowed(workspace.CurrentCamera,M.hum,M.root) then
+                        M.target=Enum.MouseBehavior.LockCenter
+                        M.WriteCapture(M.target)
+                        M.UpdateCursor()
+                    end
+                end
             else
                 M.freeNativeValue,M.freeNativeKnown=M.NativeLock()
                 M.ReturnToGame(true)
@@ -3104,7 +3119,13 @@ do
             return
         end
         if input.UserInputType==Enum.UserInputType.MouseButton2 then M.rightHeld=false;M.rightDown=false;M.rightSeenDown=false;M.rightUpSince=nil end
-        if input.KeyCode==Enum.KeyCode[cfg.mobiladorShiftKey] then M.keyDown=false;M.keySeenDown=false;M.keyPressedAt=nil;M.captureKeyInput=nil end
+        if kind==Enum.UserInputType.Keyboard and input.KeyCode==Enum.KeyCode[cfg.mobiladorShiftKey] then
+            if M.cursorMode~="Alternativo" and M.captureKeyInput and input~=M.captureKeyInput and not M.InputFinished(M.captureKeyInput) then
+                local ok,down=pcall(Input.IsKeyDown,Input,input.KeyCode)
+                if ok and down then return end
+            end
+            M.keyDown=false;M.keySeenDown=false;M.keyPressedAt=nil;M.captureKeyInput=nil
+        end
     end
     function M.OnChanged(input)
         if input.UserInputType~=Enum.UserInputType.MouseMovement then return end
