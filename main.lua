@@ -772,6 +772,7 @@ local function icon(parent,kind)
         ring(f,5,5,10,10)
         for i=0,7 do local a=i*math.pi/4; line(f,10+math.cos(a)*6,10+math.sin(a)*6,10+math.cos(a)*9,10+math.sin(a)*9) end
     elseif kind=="Performance" then line(f,2,15,6,8);line(f,6,8,10,12);line(f,10,12,17,3);line(f,14,3,17,3);line(f,17,3,17,6)
+    elseif kind=="Blade Ball" then line(f,3,16,16,3);line(f,4,10,10,16)
     elseif kind=="Emotes" then ring(f,1,1,18,18);line(f,6,7,6,8);line(f,14,7,14,8);line(f,6,13,10,15);line(f,10,15,14,13)
     else ring(f,3,3,14,14);ring(f,7,7,6,6) end
     return f
@@ -814,9 +815,9 @@ local function selectPage(name)
     applyAppearance();if refreshAccent then refreshAccent() end
 end
 API.SelectPage=selectPage
-local navOrder={"Combat","AI","ESP","World","Shaders","Automation","Performance","Emotes","Config"}
+local navOrder={"Combat","AI","ESP","World","Shaders","Automation","Performance","Emotes","Config","Blade Ball"}
 for i,name in ipairs(navOrder) do
-    local b=button(rail,"",10,{Name="Nav"..name,Position=UDim2.fromOffset(7,53+(i-1)*35),Size=UDim2.fromOffset(40,31),BackgroundTransparency=1})
+    local b=button(rail,"",10,{Name="Nav"..name,Position=UDim2.fromOffset(7,53+(i-1)*31),Size=UDim2.fromOffset(40,31),BackgroundTransparency=1})
     local stroke=accented(create("UIStroke",{Thickness=0.8,Transparency=1},b),"Color")
     local marker=accented(create("Frame",{Position=UDim2.fromOffset(-6,10),Size=UDim2.fromOffset(2,15),BorderSizePixel=0,Visible=false},b),"BackgroundColor3")
     icon(b,name); navs[name]={button=b,stroke=stroke,marker=marker}
@@ -1197,6 +1198,91 @@ local emoteList=create("Frame",{Name="EmoteList",Size=UDim2.new(1,0,0,0),Automat
 create("UIListLayout",{Padding=UDim.new(0,4)},emoteList)
 actionButton(emoteContent,"Refresh Emotes",function() API.RefreshEmotes() end);emoteExpand()
 c=card(right,"Playback",nil);actionButton(c,"Stop Emote",function() API.StopEmote() end)
+
+do
+    local a,b=page("Blade Ball",11)
+    local browser,expand=card(a,"Espadas locais",nil,"Procure modelos carregados pelo jogo e experimente o visual na sua mao.")
+    local effects=card(b,"Efeitos do modelo",nil,"Particulas, luzes, feixes e rastros usam as propriedades do modelo. A previa acompanha o movimento da mao.")
+    local label=text(browser,"Toque em Buscar espadas",10,{TextWrapped=true,Size=UDim2.new(1,0,0,36)})
+    local items,index={},1
+    local visual,step
+    local enabled=true
+    local function clear()
+        if step then step:Disconnect();step=nil end
+        if visual then visual:Destroy();visual=nil end
+    end
+    API.ClearBladePreview=clear
+    listen(player.CharacterRemoving,clear)
+    local function selectItem(n)
+        if #items==0 then label.Text="Nenhum modelo de espada encontrado";return end
+        index=(n-1)%#items+1
+        label.Text=string.format("%d/%d  %s",index,#items,items[index].Name)
+    end
+    actionButton(browser,"Buscar espadas",function()
+        items={}
+        for _,obj in ipairs(Replicated:GetDescendants()) do
+            if obj:IsA("Model") or obj:IsA("Tool") or obj:IsA("BasePart") then
+                local parent=obj.Parent
+                local root=parent and parent.Name:lower() or ""
+                if root=="swords" or root=="swordmodels" or root=="weapons" or root=="blades" then
+                    if obj:IsA("BasePart") or obj:FindFirstChildWhichIsA("BasePart",true) then table.insert(items,obj) end
+                end
+            end
+        end
+        table.sort(items,function(x,y)return x.Name<y.Name end)
+        selectItem(1)
+    end)
+    actionButton(browser,"Anterior",function()selectItem(index-1)end)
+    actionButton(browser,"Proxima",function()selectItem(index+1)end)
+    actionButton(browser,"Experimentar",function()
+        local source=items[index]
+        local character=player.Character
+        local hand=character and (character:FindFirstChild("RightHand") or character:FindFirstChild("Right Arm"))
+        if not source or not source.Parent or not hand then notify("Busque uma espada com o personagem carregado.");return end
+        local copy=source:Clone()
+        if not copy then notify("Este modelo nao permite previa.");return end
+        clear()
+        visual=Instance.new("Model")
+        copy.Parent=visual
+        for _,obj in ipairs(copy:GetDescendants()) do
+            if obj:IsA("LuaSourceContainer") or obj:IsA("Sound") or obj:IsA("ClickDetector") or obj:IsA("ProximityPrompt") then obj:Destroy() end
+        end
+        local grip=visual:FindFirstChild("Handle",true)
+        if not grip or not grip:IsA("BasePart") then grip=visual:FindFirstChildWhichIsA("BasePart",true) end
+        if not grip then clear();return end
+        for _,obj in ipairs(visual:GetDescendants()) do
+            if obj:IsA("BasePart") then
+                obj.Anchored=true;obj.CanCollide=false;obj.CanTouch=false;obj.CanQuery=false
+            elseif obj:IsA("ParticleEmitter") or obj:IsA("Beam") or obj:IsA("Trail") or obj:IsA("Light") then
+                obj:SetAttribute("PreviewEnabled",obj.Enabled)
+                obj.Enabled=enabled and obj.Enabled
+            end
+        end
+        local offset=grip.CFrame:ToObjectSpace(visual:GetPivot())
+        local socket=hand:FindFirstChild("RightGripAttachment")
+        local handleSocket=grip:FindFirstChild("RightGripAttachment")
+        local align=handleSocket and handleSocket:IsA("Attachment") and handleSocket.CFrame:Inverse() or CFrame.new()
+        local function follow()
+            if not hand.Parent then clear();return end
+            local pose=socket and socket:IsA("Attachment") and socket.WorldCFrame or hand.CFrame
+            visual:PivotTo(pose*align*offset)
+        end
+        follow()
+        visual.Parent=workspace
+        step=Run.RenderStepped:Connect(follow)
+    end)
+    actionButton(browser,"Remover previa",clear)
+    local toggle
+    toggle=actionButton(effects,"Efeitos: ligados",function()
+        enabled=not enabled
+        toggle.Text=enabled and "Efeitos: ligados" or "Efeitos: desligados"
+        if visual then for _,obj in ipairs(visual:GetDescendants()) do
+            local original=obj:GetAttribute("PreviewEnabled")
+            if original~=nil and (obj:IsA("ParticleEmitter") or obj:IsA("Beam") or obj:IsA("Trail") or obj:IsA("Light")) then obj.Enabled=enabled and original end
+        end end
+    end)
+    expand()
+end
 
 left,right=page("Config",10)
 local customizeExpand
@@ -6712,6 +6798,7 @@ end)
 function API.Destroy()
     if not state.alive then return end
     state.alive=false;perfToken=perfToken+1;xrayToken=xrayToken+1
+    if API.ClearBladePreview then API.ClearBladePreview() end
     if API.Chess then API.Chess.Stop() end
     if API.UI then API.UI.Stop() end
     if API.InputMode then API.InputMode.Destroy() end
